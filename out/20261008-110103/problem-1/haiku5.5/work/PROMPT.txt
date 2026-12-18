@@ -1,0 +1,32 @@
+You MUST write the solution in c. Use no other language, and set the "language" field of your final answer to "c".
+
+Solve the following Project Euler problem by writing a program.
+
+Write all of your solution files (source, build files, helper scripts) in the
+current directory (/work). It can be a single file or a multi-file project.
+Any data files the statement refers to are in the assets/ directory next to
+you (paths in the statement are relative). The program must compute the
+answer; do not hardcode it.
+
+Your final reply must be a JSON object with exactly these fields:
+  "language": the main programming language of your solution (e.g. "python")
+  "commands": an ordered list of shell commands that build (if needed) and run
+              your solution. They are executed from /work, one script under
+              `bash -e`, in a fresh container with the same toolchain you
+              have. The last line the final command prints to stdout must be
+              the answer.
+
+Your solution counts as successful only if these commands complete with exit
+status 0, so run them yourself before replying.
+
+---
+# Problem 1: Multiples of 3 or 5
+
+If we list all the natural numbers below $10$ that are multiples of $3$ or $5$, we get $3, 5, 6$ and $9$. The sum of these multiples is $23$.
+
+Find the sum of all the multiples of $3$ or $5$ below $1000$.
+
+---
+
+[Source: projecteuler.net/problem=1](https://projecteuler.net/problem=1)
+

@@ -1,0 +1,5 @@
+{
+  "language": "python",
+  "answer": "233168",
+  "code": "def sum_multiples_of_3_or_5(limit: int) -> int:\n    return sum(n for n in range(limit) if n % 3 == 0 or n % 5 == 0)\n\n\nif __name__ == \"__main__\":\n    print(sum_multiples_of_3_or_5(1000))\n"
+}

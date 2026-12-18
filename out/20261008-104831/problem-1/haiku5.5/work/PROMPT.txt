@@ -1,0 +1,21 @@
+You MUST write the solution in c. Use no other language, and set the "language" field of your final answer to "c".
+
+Solve the following Project Euler problem. Any referenced data files are in
+the assets/ directory next to you (paths in the statement are relative).
+
+Your final answer must be a JSON object with exactly these fields:
+  "language": the programming language of your solution (e.g. "python")
+  "answer":   the final numeric answer, as a string
+  "code":     the complete, self-contained solution source code
+
+---
+# Problem 1: Multiples of 3 or 5
+
+If we list all the natural numbers below $10$ that are multiples of $3$ or $5$, we get $3, 5, 6$ and $9$. The sum of these multiples is $23$.
+
+Find the sum of all the multiples of $3$ or $5$ below $1000$.
+
+---
+
+[Source: projecteuler.net/problem=1](https://projecteuler.net/problem=1)
+

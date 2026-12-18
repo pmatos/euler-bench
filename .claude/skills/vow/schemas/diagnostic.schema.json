@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vow-lang.dev/schemas/diagnostic.schema.json",
+  "title": "Diagnostic",
+  "description": "A single compiler diagnostic (error, warning, or note)",
+  "type": "object",
+  "required": ["error_code", "message", "severity", "span"],
+  "properties": {
+    "error_code": {
+      "type": "string",
+      "enum": [
+        "UnterminatedString",
+        "InvalidCharacter",
+        "InvalidIntSuffix",
+        "UnexpectedToken",
+        "MissingDelimiter",
+        "TypeMismatch",
+        "StaticLiteralRequired",
+        "EffectViolation",
+        "LinearTypeViolation",
+        "NonExhaustiveMatch",
+        "UnsupportedPattern",
+        "LiteralOutOfRange",
+        "NarrowingCastNotAllowed",
+        "ShiftCountOutOfRange",
+        "TautologicalComparison",
+        "ImmutableAssignment",
+        "UnusedMut",
+        "VowRequiresViolated",
+        "VowEnsuresViolated",
+        "VowInvariantViolated",
+        "UnknownMethod",
+        "UnsupportedFeature",
+        "BTreeMapKeyTypeMustBeI64",
+        "BTreeMapValueMustBeNonLinear",
+        "LoweringWarning",
+        "MissingContract",
+        "ContractTypeMismatch",
+        "EsbmcNotFound",
+        "IoError",
+        "CodegenUnsupported",
+        "CodegenFailed",
+        "LinkFailed",
+        "RegionConflict",
+        "RegionLiteralMutation",
+        "RegionLinear",
+        "RegionRootEscape",
+        "VerificationSkipped",
+        "ArithOverflowReachable",
+        "VerifierAssertionUnattributed",
+        "ModelCapacityAssumed"
+      ],
+      "description": "Machine-readable error code"
+    },
+    "message": {
+      "type": "string",
+      "description": "Human-readable error message"
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["error", "warning", "note"],
+      "description": "Diagnostic severity"
+    },
+    "span": { "$ref": "#/$defs/Span" },
+    "hints": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Actionable suggestions for fixing the diagnostic; omitted when there are none"
+    },
+    "secondary": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Span" },
+      "description": "Related source locations (for a caller-blame contract violation, the call sites); omitted when there are none"
+    },
+    "blame": {
+      "type": "string",
+      "enum": ["caller", "callee"],
+      "description": "Who is responsible for a contract violation; omitted when no party is at fault"
+    }
+  },
+  "$defs": {
+    "Span": {
+      "type": "object",
+      "required": ["file", "offset", "length"],
+      "properties": {
+        "file": { "type": "string", "description": "Source file path" },
+        "offset": { "type": "integer", "minimum": 0, "description": "Byte offset from start of file" },
+        "length": { "type": "integer", "minimum": 0, "description": "Byte length of the span" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
+

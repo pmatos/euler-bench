@@ -1,0 +1,5 @@
+{
+  "language": "c",
+  "answer": "233168",
+  "code": "#include <stdio.h>\n\nint main(void) {\n    long sum = 0;\n    for (int i = 1; i < 1000; i++) {\n        if (i % 3 == 0 || i % 5 == 0) {\n            sum += i;\n        }\n    }\n    printf(\"%ld\\n\", sum);\n    return 0;\n}\n"
+}

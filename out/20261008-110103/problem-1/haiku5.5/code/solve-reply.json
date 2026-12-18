@@ -1,0 +1,7 @@
+{
+  "language": "c",
+  "commands": [
+    "gcc -std=c11 -Wall -Wextra -O2 -o euler1 euler1.c",
+    "./euler1"
+  ]
+}

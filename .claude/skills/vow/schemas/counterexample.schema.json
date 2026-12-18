@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vow-lang.dev/schemas/counterexample.schema.json",
+  "title": "Counterexample",
+  "description": "A structured counterexample from ESBMC verification failure",
+  "type": "object",
+  "required": ["function", "values", "violation", "vow_id", "source", "blame"],
+  "properties": {
+    "function": {
+      "type": "string",
+      "description": "Name of the function whose verification query failed"
+    },
+    "values": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Map of source names or $esbmc$-prefixed internal variable names to counterexample values"
+    },
+    "violation": {
+      "type": "string",
+      "description": "Description of the violated contract clause, or of the internal check that failed when blame is \"none\""
+    },
+    "vow_id": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Function-local ID of the violated vow clause, or a reserved verifier sentinel when the failure cannot be attributed to a user-authored vow"
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["file", "offset", "length"],
+          "properties": {
+            "file": { "type": "string", "description": "Source file path" },
+            "offset": { "type": "integer", "minimum": 0, "description": "Byte offset of the vow clause" },
+            "length": { "type": "integer", "minimum": 0, "description": "Byte length of the vow clause" }
+          },
+          "additionalProperties": false
+        },
+        { "type": "null" }
+      ],
+      "description": "Source location of the violated vow clause, identical in both compilers; null when the failure cannot be attributed to a vow clause"
+    },
+    "blame": {
+      "type": "string",
+      "enum": ["caller", "callee", "none"],
+      "description": "Who is responsible for the violation"
+    },
+    "call_sites": {
+      "type": "array",
+      "description": "Caller locations relevant to caller-blame failures",
+      "items": {
+        "type": "object",
+        "required": ["caller_function", "file", "offset", "length"],
+        "properties": {
+          "caller_function": { "type": "string" },
+          "file": { "type": "string" },
+          "offset": { "type": "integer", "minimum": 0 },
+          "length": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "violating_args": {
+      "type": "array",
+      "description": "Callee parameters and caller argument spans for caller-blame precondition failures",
+      "items": {
+        "type": "object",
+        "required": ["param", "value", "arg_offset", "arg_length"],
+        "properties": {
+          "param": { "type": "string" },
+          "value": {
+            "type": "string",
+            "description": "Counterexample value for the caller argument. The empty string means the value could not be statically recovered; arg_offset and arg_length still identify the caller argument."
+          },
+          "arg_offset": { "type": "integer", "minimum": 0 },
+          "arg_length": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "execution_path": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["block_id", "offset", "length"],
+        "properties": {
+          "block_id": { "type": "integer", "minimum": 0 },
+          "offset": { "type": "integer", "minimum": 0 },
+          "length": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "branch_decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["condition_offset", "condition_length", "taken"],
+        "properties": {
+          "condition_offset": { "type": "integer", "minimum": 0 },
+          "condition_length": { "type": "integer", "minimum": 0 },
+          "taken": { "type": "string", "enum": ["then", "else"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "replay": {
+      "type": "string",
+      "enum": ["confirmed", "diverged", "aborted", "skipped"],
+      "description": "Differential-test outcome, present only with --replay-cex"
+    },
+    "replay_reason": {
+      "type": "string",
+      "description": "Human-readable explanation for an aborted, diverged, or skipped replay"
+    }
+  },
+  "additionalProperties": false
+}
+

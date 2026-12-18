@@ -1,0 +1,680 @@
+# Vow CLI Reference
+
+## Commands
+
+### `vow build` (default)
+
+Compile source to native executable. Verifies contracts by default.
+
+```
+vow build [OPTIONS] <source.vow>
+vow [OPTIONS] <source.vow>          # legacy (equivalent)
+```
+
+**Options:**
+
+| Flag              | Default     | Description                                |
+|-------------------|-------------|--------------------------------------------|
+| `-o, --output`    | `build/<stem>` | Output executable path                  |
+| `--mode <debug\|release\|profile\|sanitize>` | `release` | Build mode: debug inserts runtime vow checks, profile inserts call counters and prints report on normal exit, sanitize adds debug checks + Vec provenance tracking |
+| `--no-verify`     | (off)       | Skip ESBMC static verification            |
+| `--dump-ir`       | (off)       | Print IR text to stdout and exit (no JSON output, no codegen) |
+| `--debug-trace <off\|calls\|full>` | `off` | Emit JSON trace lines to stderr at runtime |
+| `--no-cache`    | (off)       | Disable verification result caching, and (for `--no-verify` builds) the compile-object cache. See "Compile-object cache behavior" below |
+| `--max-k-step <N>` | `50`     | ESBMC incremental BMC max iterations          |
+| `--solver <boolector\|z3\|bitwuzla\|auto>` | `auto` | ESBMC SMT solver; auto selects per-function via heuristic |
+| `--encoding <bv\|ir\|auto>` | `auto` | ESBMC encoding mode: bv (bit-vector) or ir (integer/real arithmetic); ir requires z3 |
+| `--timeout <N>` | `300` (or `30` when `--encoding` is `auto`) | ESBMC per-function timeout in seconds. Under `--encoding auto`, a 30s default is applied so the BV-timeout fallback to `--encoding ir --solver z3` can trigger when bit-vector solving takes too long. With explicit encodings, a 300s safety watchdog bounds the run; explicit `--timeout` overrides both. `--timeout 0` is honoured as an immediate watchdog kill |
+| `--verify-jobs <N>` | `num_cpus/2` | Max concurrent ESBMC verification jobs |
+| `--replay-cex`    | (off)       | Differential test the verifier model against runtime semantics (same as `vow verify --replay-cex`; see below) |
+| `--perfetto <path>` | (off) | Write a gzipped Chrome Trace Event Format trace of this compilation to `<path>` (load directly at ui.perfetto.dev). Captures per-phase spans, codegen/link, per-function ESBMC proof spans, the compiler→ESBMC handoff, and time-series CPU/RSS for the compiler and each ESBMC process. Distinct from `--mode profile`, which instruments the *compiled program*. Pure side artifact: never affects codegen, the build JSON, or the cache. |
+
+**Compile-object cache behavior.** The on-disk compile-object cache (`$VOW_CACHE_DIR` or `~/.cache/vow/`, where each entry is a `<key>.o` artifact keyed by a content hash of all dependencies, mode, and trace settings) is automatically disabled whenever ESBMC verification is active. This guarantees the linked binary always comes from the same codegen run whose IR was verified, closing the integrity gap where a stale or attacker-supplied `.o` could be linked against freshly-verified IR. Concretely the cache only activates on `vow build --no-verify` invocations; it is bypassed on the default `vow build` path. `--no-cache` additionally disables the cache for `--no-verify` builds.
+
+### `vow verify`
+
+Verify contracts only -- no executable output. Emits the same JSON format as `vow build` but `executable` is always `null`.
+
+```
+vow verify [OPTIONS] <source.vow>
+```
+
+**Options:**
+
+| Flag              | Default     | Description                                |
+|-------------------|-------------|--------------------------------------------|
+| `--no-cache`      | (off)       | Disable verification result caching        |
+| `--max-k-step <N>` | `50`       | ESBMC incremental BMC max iterations       |
+| `--solver <boolector\|z3\|bitwuzla\|auto>` | `auto` | ESBMC SMT solver; auto selects per-function via heuristic |
+| `--encoding <bv\|ir\|auto>` | `auto` | ESBMC encoding mode: bv (bit-vector) or ir (integer/real arithmetic); ir requires z3 |
+| `--timeout <N>` | `300` (or `30` when `--encoding` is `auto`) | ESBMC per-function timeout in seconds. Under `--encoding auto`, a 30s default is applied so the BV-timeout fallback to `--encoding ir --solver z3` can trigger when bit-vector solving takes too long. With explicit encodings, a 300s safety watchdog bounds the run; explicit `--timeout` overrides both. `--timeout 0` is honoured as an immediate watchdog kill |
+| `--verify-jobs <N>` | `num_cpus/2` | Max concurrent ESBMC verification jobs |
+| `--replay-cex`    | (off)       | Differential test of the verifier model against runtime semantics. After ESBMC reports a counterexample, build a `--mode debug` harness that calls the failing function with the counterexample's concrete inputs and check that the runtime `VowViolation` agrees (same `vow_id` and blame). Adds a `replay` field to each counterexample (see "Counterexample replay" below). Opt-in, off by default; also accepted by `vow build`. |
+| `--perfetto <path>` | (off) | Write a gzipped Chrome Trace Event Format trace of this verification run to `<path>` (load directly at ui.perfetto.dev). Captures frontend phase spans, per-function ESBMC proof spans, the compiler→ESBMC handoff, and time-series CPU/RSS for the compiler and each ESBMC process. Pure side artifact. |
+
+### `vow contracts`
+
+List all contracts (requires, ensures, invariant) in a program. Runs frontend only by default (no codegen, no verification).
+
+```
+vow contracts [OPTIONS] <source.vow>
+```
+
+**Options:**
+
+| Flag              | Default     | Description                                |
+|-------------------|-------------|--------------------------------------------|
+| `--verify`        | (off)       | Run ESBMC verification and report per-contract status |
+| `--no-cache`      | (off)       | Disable verification result caching        |
+| `--max-k-step <N>` | `50`       | ESBMC incremental BMC max iterations       |
+| `--solver <boolector\|z3\|bitwuzla\|auto>` | `auto` | ESBMC SMT solver (with --verify)           |
+| `--encoding <bv\|ir\|auto>` | `auto` | ESBMC encoding mode (with --verify); ir requires z3 |
+| `--verify-jobs <N>` | `num_cpus/2` | Accepted for CLI parity with build/verify/test; currently a no-op (the contracts verifier is serial) |
+
+**Exit code.** With `--verify`, `vow contracts` fails closed exactly like `vow build --verify` and `vow verify`: it exits **1** if any contract's `status` is not proven -- i.e. any `failed`, `timeout`, `unknown`, `error`, `skipped`, or `vacuous` -- and **0** only when every contract is `proven`/`proven-ir`. Without `--verify` every contract is `not_verified` and the command exits 0. (This is independent of the static `quality` classification, which never affects the exit code.)
+
+When `--verify` is requested but ESBMC is not installed, the command still emits the full contracts-result JSON schema with every entry's `status` set to `error` and exits with code 1 (fail-closed). Install ESBMC, or omit `--verify`, to obtain proven/failed/unknown statuses.
+
+### `vow skill`
+
+Generate or install the Claude Code skill document for the current compiler version. The skill is embedded in the compiler binary, ensuring the documentation always matches the installed toolchain.
+
+```
+vow skill              # print skill document to stdout (default: print)
+vow skill print        # print concise Claude Code SKILL.md entrypoint
+vow skill print --bundle  # print self-contained bundle for raw API harnesses
+vow skill install      # prompt for local or global install target
+vow skill install --local   # install to ./.claude/skills/vow/
+vow skill install --global  # install to $HOME/.claude/skills/vow/ on Linux
+```
+
+`print` writes the concise installed `SKILL.md` entrypoint (with YAML frontmatter) to stdout. `print --bundle` writes a complete self-contained skill document to stdout for non–Claude Code harnesses that cannot load supporting files.
+
+`install` writes `SKILL.md` plus supporting files under `reference/`, `examples/`, and `schemas/`. Claude Code discovers the skill from the `.claude/skills/` directory and uses the frontmatter description/`when_to_use` metadata to load it for `.vow` file work as well as creation and verification-debugging prompts before a `.vow` file exists.
+
+When no scope flag is provided, `install` prompts on stderr for local (`./.claude`) or global (`$HOME/.claude`) installation. Scripts and agents should pass `--local` or `--global` explicitly. `--local` requires the current directory to contain both `.git` and `.claude/`; otherwise it exits with an error and writes nothing. `--global` installs under `$HOME/.claude/skills/vow/` and fails if `$HOME` is unset or empty.
+
+**Auto-install on build.** The first time `vow build` (or the legacy `vow <source.vow>` form) runs in a directory that already contains a `.claude/` subtree but no `.claude/skills/vow/SKILL.md`, the compiler installs the skill silently. This bootstraps Claude Code projects without requiring an explicit `vow skill install`. Unlike explicit `--local`, auto-install only requires `.claude/`; it does not require the directory to be a git checkout. Auto-install is skipped when `.claude/` does not exist (so it never pollutes non–Claude Code projects) and when the skill file is already present (so user edits are never overwritten). Auto-install never fails the build.
+
+### `vow test`
+
+Discover, compile, run, and report on Vow test files. Tests are normal `.vow` programs with `main() -> i32` -- no test-specific syntax.
+
+```
+vow test [OPTIONS] [<path>]
+```
+
+**Options:**
+
+| Flag              | Default     | Description                                |
+|-------------------|-------------|--------------------------------------------|
+| `<path>`          | `.`         | Directory to scan or single `.vow` file    |
+| `--verify`        | (off)       | Run ESBMC verification on test files       |
+| `--filter <pat>`  | (none)      | Only run tests whose file stem contains pat |
+| `--module-root <path>` | (auto)  | Resolve `use` declarations against `<path>`. Defaults to the scan path when it's a directory, otherwise the nearest ancestor of the entry file that resolves all of its `use` declarations. |
+| `--jobs <N>`      | `min(num_cpus/2, 8)` (`1` with `--verify`) | Max test files compiled and run concurrently |
+| `--mode debug`    | (default)   | Insert runtime vow checks                 |
+| `--mode release`  | `debug`     | Omit all vow checks for performance       |
+| `--timeout <ms>`  | `30000`     | Per-test execution timeout in milliseconds |
+| `--max-k-step <N>` | `50`       | ESBMC incremental BMC max iterations (with --verify) |
+| `--verify-jobs <N>` | `num_cpus/2` | Max concurrent ESBMC verification jobs (with --verify) |
+
+Test discovery: files matching `test_*.vow` or `*_test.vow` under the given directory **and its subdirectories**, sorted alphabetically. Each test must contain `main() -> i32` returning 0 on success.
+
+**Module resolution for directory scans.** When `<path>` is a directory, every discovered test resolves its `use` declarations against `<path>` rather than the test file's own parent directory. This lets internal-unit tests live in a subdirectory like `compiler/tests/test_region.vow` and still `use region;` to import the module under test (which lives at `compiler/region.vow`). A single-file invocation without `--module-root` (`vow test compiler/tests/test_region.vow`) infers the module root the same way: starting at the file's own directory and walking up through its ancestors, it picks the nearest directory against which every `use` declaration of the file resolves (to `<path>.vow`, or `<path>.vow.d`). The walk stops after the first directory that contains `.git` (the repository root), at a `..` path component, or at `.` / `/`. If the file's own directory already resolves every `use`, if the file has no `use` declarations, or if no directory resolves them all, the file's parent directory is used and any unresolved module is reported as an ordinary `IoError`. When the file's own directory does not shadow a module of the tree, the inferred root is the one the directory form would use, so the test gives the same result in both forms; a module in the file's own directory takes precedence over one in an ancestor. This rule applies to `vow test` only; `vow build` and `vow verify` keep resolving `use` against the entry file's parent directory. This existence-only walk never inspects file contents, so it is unaffected by the `.vow.d` stub-vs-source contract fallback described under [Use Declarations](grammar.md#use-declarations): that check only runs once a concrete `use` is actually loaded for a build/verify/test run, not during root inference's probing of candidate directories.
+
+**Concurrency.** Test files in a scan run concurrently, at most `--jobs` at a time, and the `tests` array is always in sorted-path order regardless of completion order. A test's `duration_ms` covers its own compile, verification, and execution. Beyond the first, a worker starts a new file only while the machine is not under memory or IO stall pressure (Linux PSI `/proc/pressure/memory` `some avg10` and `/proc/pressure/io` `full avg10`, both below 20), so a loaded machine degrades to fewer workers rather than thrashing; with no PSI available the limit is just `--jobs`. `--jobs 1` runs files strictly one after another. The self-hosted compiler runs each file of a concurrent scan in a worker subprocess of itself, using an internal `--worker-entry` flag whose output is not part of the CLI contract; a worker that dies without a result is reported as a `compile_error` entry so the suite stays fail-closed.
+
+**Test Output JSON:**
+
+```json
+{
+  "status": "TestsPassed",
+  "total": 3,
+  "passed": 3,
+  "failed": 0,
+  "skipped": 0,
+  "tests": [
+    {
+      "file": "compiler/test_arith.vow",
+      "name": "test_arith",
+      "status": "passed",
+      "exit_code": 0,
+      "stdout": "7",
+      "stderr": "",
+      "duration_ms": 72,
+      "diagnostics": [],
+      "counterexamples": []
+    }
+  ],
+  "contract_density": {
+    "functions_total": 1,
+    "functions_with_vows": 0,
+    "density_pct": 0.0
+  }
+}
+```
+
+| Status Field   | Meaning                                           |
+|----------------|---------------------------------------------------|
+| `TestsPassed`  | All tests passed                                  |
+| `TestsFailed`  | One or more tests failed                          |
+
+Per-test status: `passed`, `failed`, `timeout`, `compile_error`, `verify_failed`, `contract_skipped`, `skipped`.
+
+Each test binary is run directly, with no memory limit, and is killed when `--timeout` elapses (status `timeout`). A binary that exits non-zero, or is killed by a signal, is `failed`; a signal death or a `timeout` has no `exit_code` (`null`, or omitted by the Rust compiler).
+
+`contract_skipped` means ESBMC was never invoked because a vowed function is non-modelable (distinct from `verify_failed`, where ESBMC proved a violation). Both are fail-closed -- a `contract_skipped` test counts toward `failed` and yields a `TestsFailed` overall status.
+
+### `vow decl`
+
+Emit declaration file output only.
+
+```
+vow decl [OPTIONS] <source.vow>
+```
+
+**Options:**
+
+| Flag              | Default     | Description                                |
+|-------------------|-------------|--------------------------------------------|
+| `-o, --output`    | `<source>.vow.d` | Output declaration file path          |
+
+### `vow mutants` (self-hosted only)
+
+Run mutation testing on a Vow source tree. Implemented in the self-hosted compiler only; the Rust bootstrap compiler emits an error pointing the user to `build/vowc`. See `docs/mutants.md` for full details on output schema, mutation kinds, skip-list, and known limitations.
+
+```
+vowc mutants version
+vowc mutants list  [--root DIR] [--shard X/Y]
+vowc mutants run   [--root DIR] [--shard X/Y]
+                   [--tier1-cmd 'cmd'] [--tier15-cmd 'cmd'] [--tier2-cmd 'cmd']
+                   [--tier1-timeout-secs N] [--tier15-timeout-secs N] [--tier2-timeout-secs N]
+                   [--tier2-budget-secs N]
+                   [--workdir DIR] [--output-dir DIR] [--force-unlock]
+```
+
+| Flag | Default | Notes |
+|---|---|---|
+| `--root` | `compiler` | Directory whose `*.vow` files are mutated. `test_*.vow` files are excluded. |
+| `--shard X/Y` | `0/1` | Round-robin split of the deterministic mutant ID space. Mutant `id` is selected iff `id % Y == X`. |
+| `--tier1-cmd` | `scripts/bootstrap.sh --skip-cargo` | Fast oracle. Anything but exit 0 = caught at Tier 1. |
+| `--tier15-cmd` | `VOW_FULL_TEST_SKIP_CARGO=1 VOW_FULL_TEST_TIER15_ONLY=1 scripts/full_test.sh` | Checkpoint oracle, run on Tier-1 survivors only. Fast, behavior-exercising prefix of `full_test.sh` (Sections 0-8c) -- see `docs/mutants.md`. |
+| `--tier2-cmd` | `VOW_FULL_TEST_SKIP_CARGO=1 scripts/full_test.sh` | Full oracle. Only run on Tier-1.5 survivors. The env var skips the redundant `cargo build --all --release` step -- see `docs/mutants.md`. |
+| `--tier1-timeout-secs` | `180` | Per-mutant Tier-1 wall-clock cap. |
+| `--tier15-timeout-secs` | `1200` | Per-mutant Tier-1.5 wall-clock cap. |
+| `--tier2-timeout-secs` | `3600` | Per-mutant Tier-2 wall-clock cap. |
+| `--tier2-budget-secs` | `7200` | Per-shard total Tier-2 budget. Once exhausted, surviving Tier-1.5 mutants are emitted with `status:"unrun"`. |
+| `--workdir` | `/tmp/vow-mutants-<ms>` | Path of the throwaway `git worktree` used for all mutations. |
+| `--output-dir` | `mutants.out` | Directory for `mutants.json`, `outcomes.json`, status text files, `diff/`, `logs/`. |
+| `--force-unlock` | off | Remove a stale `output_dir/.lock` before starting. |
+
+Output schemas: see `docs/spec/schemas/mutants-result.schema.json`.
+
+### `vow complexity`
+
+Report per-function complexity metrics as deterministic, **byte-identical** JSON (the Rust and self-hosted compilers produce identical output). Every structural metric sits next to its size; the single 0–100 `complexity_score` is a readability / refactor-priority gate -- explicitly **not** a defect predictor. The component vector, not the scalar, is the source of truth; gating on the scalar alone is opt-in and discouraged as the sole signal.
+
+```
+vow complexity <source.vow>
+               [--cog-anchor N] [--nloc-anchor N]
+               [--max-score N] [--max-cognitive N] [--max-cyclomatic N]
+```
+
+| Flag | Default | Notes |
+|---|---|---|
+| `--cog-anchor <N>` | `15` | Cognitive-complexity value mapped to sub-score `0.800` (SonarQube's default flag line). |
+| `--nloc-anchor <N>` | `60` | NLOC value mapped to sub-score `0.800` (~50–60 line guidance). |
+| `--max-score <N>` | (unset) | CI gate: exit nonzero if any function's `complexity_score` exceeds N. The recommended line is 80, but gating is opt-in only. |
+| `--max-cognitive <N>` | (unset) | CI gate: exit nonzero if any function's `cognitive` exceeds N. |
+| `--max-cyclomatic <N>` | (unset) | CI gate: exit nonzero if any function's `cyclomatic` exceeds N. |
+
+**Exit code.** Nonzero on frontend/read failures, malformed numeric flags, or when a `--max-*` threshold is passed and exceeded. With no `--max-*` flag the command is pure reporting once the input is readable and valid -- no threshold gates by default (per the decouple-language-from-prover principle).
+
+**Numeric convention.** The non-integer metrics (`halstead.volume`/`difficulty`/`effort` and `score_factors.*`) are emitted as fixed-3-decimal JSON numbers computed in **integer fixed-point** (scale 1000) -- never native floats -- so both compilers stay byte-identical. `complexity_score` is an integer in `[0, 100]`. The score's saturating anchor map uses a rational curve (`0.800` at the anchor, asymptoting to `1.000`), not an exponential, because the self-hosted compiler has no floating point.
+
+**Contract identifier convention.** `vow.contract.free_vars` counts distinct value identifiers referenced by clause predicates. It excludes the `result` binding, function callee identifiers, and method names; receiver and argument expressions still count when they are values.
+
+Output schema: see `docs/spec/schemas/complexity-result.schema.json`.
+
+### `vow --help`
+
+`vow --help` is agent-first. It emits versioned JSON capability data for the tool, command set,
+language surface, result schemas, and implementation status. `--help --human` exists only as a
+legacy compatibility mode and is not the canonical interface.
+
+```
+vow --help               # versioned JSON tool-help protocol
+vow --help --human       # legacy compatibility text
+vow build --help         # same JSON (works on all subcommands)
+vow verify --help --human  # same legacy text (works on all subcommands)
+```
+
+## Exit Codes
+
+| Code | Meaning                                                                            |
+|------|------------------------------------------------------------------------------------|
+| `0`  | Success (`Verified` or `Unverified`)                                               |
+| `1`  | Failure (`CompileFailed`, `VerifyFailed`, or `Skipped`)                            |
+
+`vow build` and `vow verify` both fail closed on `Skipped`: if ESBMC was asked to verify a vowed
+function but the verifier could not model the function body, the contract was not statically
+proved, so the run exits non-zero. Use `--no-verify` if you genuinely want to skip verification --
+that path produces `Unverified` (exit 0).
+
+The table above is the exit status of the `vowc` **compiler**. A **compiled Vow program** exits
+with whatever its `main` returns, with one reserved exception: any runtime abort -- out-of-memory,
+contract violation, arithmetic overflow, division or remainder by zero, unwrap-on-`None`,
+index-out-of-bounds, region-literal mutation, stack overflow, or a sanitizer trap -- terminates with
+the reserved status **`134`**. By convention `134` is reserved for aborts: it is never produced
+*spontaneously* by a normal `main` return, so a program that does not itself return or
+`process_exit(134)` can treat any `134` as a runtime abort rather than an application result. The
+reservation is a convention, not enforced -- a program that deliberately exits `134` opts out. See
+the *Exit status* note under Runtime Errors in [`errors.md`](errors.md) for the full list and
+rationale.
+
+## Build Output JSON
+
+`vow build` and `vow verify` emit a single JSON object to stdout. Schema: [`schemas/build-result.schema.json`](schemas/build-result.schema.json).
+
+**Note:** `--dump-ir` suppresses JSON output -- only IR text is printed.
+
+### Status Values
+
+| Status          | Meaning                                     |
+|-----------------|---------------------------------------------|
+| `Verified`      | Compiled + every vowed function's contract was statically proved by ESBMC, and every call from a verifiable uncontracted function into a contracted function satisfies the callee's `requires` (see [Callers Without a `vow` Block](contracts.md#callers-without-a-vow-block)). "Verifiable" excludes uncontracted callers that cannot be modelled (e.g. `main() [io]`) or whose proof the verifier could not finish; each carries a `VerificationSkipped` *Note* instead, and the note does not change the status. May still carry `ArithOverflowReachable` *Warnings* in `diagnostics[]`: those report a checked operator (`+!`, `-!`, `*!`, `/!`, `%!`) whose `ArithmeticOverflow` abort is reachable. The abort is the operator's specified behaviour and the contract is proved for every returning execution, so the status stays `Verified` (exit 0). See [`errors.md`](errors.md#arithoverflowreachable). It may also carry one `ModelCapacityAssumed` *Note* per proved function whose proof is bounded by a verifier model capacity; the status and exit code are unchanged. See [`errors.md`](errors.md#modelcapacityassumed). |
+| `Unverified`    | Compiled but ESBMC was not invoked (e.g. `--no-verify`, `--dump-ir`). Exit 0. |
+| `Skipped`       | ESBMC was invoked but at least one vowed function could not be modelled (e.g. body uses `LinearBorrow`, `Load`/`Store`, `RemF*`, or has effects). Struct construction (`RegionAlloc`) and field reads/writes (`FieldGet`/`FieldSet`) **are** modelled via the user-struct heap model, except at 128-bit width: that slot is 8 bytes, so a `FieldGet`/`FieldSet` carrying an `i128`/`u128` is reported `FieldGet at 128-bit width` / `FieldSet at 128-bit width` instead of being modelled. Each skipped function appears as a `VerificationSkipped` *Warning* in `diagnostics[]`. Their contracts are runtime-checked under `--mode debug` but were not statically proved; the run fails closed with exit 1. |
+| `CompileFailed` | Parse error, type error, module load error, unsupported code generation (including the named 128-bit aggregate-field limitation), backend failure, link failure, or a diagnostic-emission I/O failure (e.g. a broken stderr/stdout pipe other than the tolerated case, or a full disk). Inspect `diagnostics[]`; backend failures use `CodegenUnsupported`, `CodegenFailed`, `LinkFailed`, or `IoError`. |
+| `VerifyFailed`  | ESBMC produced a non-Verified outcome: a counterexample, timeout, `VERIFICATION UNKNOWN` (`verify_status: "unknown"`), tool error, the tool was not found, or the verifier worker thread crashed (`verify_status: "panicked"`). Inspect `counterexamples[]` (definitive failures) and `verify_status`/`verify_message` (soft failures) to distinguish. |
+
+For a multi-function `verify` or verified `build`, a halt-class result (definitive
+counterexample, timeout, unknown, tool error, missing tool, or worker panic) stops new function
+checks from being launched. Checks already claimed by parallel workers finish, and the compiler
+reports the halt from the lowest module-declaration-order function in that claimed set. Therefore
+`counterexamples[]` contains at most one entry; a reported soft failure leaves it empty and uses
+`verify_status` instead. Fix the reported failure and run verification again to surface a later
+failure.
+
+### Verified Example
+
+```json
+{
+  "status": "Verified",
+  "executable": "examples/divide",
+  "diagnostics": [],
+  "counterexamples": []
+}
+```
+
+### CompileFailed Example
+
+```json
+{
+  "status": "CompileFailed",
+  "executable": null,
+  "diagnostics": [
+    {
+      "error_code": "TypeMismatch",
+      "message": "function body has type `bool` but declared return type is `i32`",
+      "severity": "error",
+      "span": {
+        "file": "bad.vow",
+        "offset": 25,
+        "length": 8
+      }
+    }
+  ],
+  "message": "type error",
+  "counterexamples": []
+}
+```
+
+### VerifyFailed Example
+
+```json
+{
+  "status": "VerifyFailed",
+  "executable": "examples/cegis_broken",
+  "diagnostics": [
+    {
+      "error_code": "VowEnsuresViolated",
+      "message": "contract violation in `safe_sub`: ensures result >= 0",
+      "severity": "error",
+      "span": {
+        "file": "examples/cegis_broken.vow",
+        "offset": 76,
+        "length": 20
+      },
+      "hints": ["function `safe_sub` failed to establish its postcondition"],
+      "blame": "callee"
+    }
+  ],
+  "function": "safe_sub",
+  "counterexample": "[Counterexample]",
+  "counterexamples": [
+    {
+      "function": "safe_sub",
+      "values": { "a": "-9223372036854775808", "b": "0" },
+      "violation": "ensures result >= 0",
+      "vow_id": 1,
+      "source": {
+        "file": "examples/cegis_broken.vow",
+        "offset": 76,
+        "length": 20
+      },
+      "blame": "callee"
+    }
+  ]
+}
+```
+
+Every counterexample also yields one `error` diagnostic, appended after any
+warnings. Its code follows the counterexample's `blame` (`caller` →
+`VowRequiresViolated`, `callee` → `VowEnsuresViolated`; a failed `invariant` is
+callee-blamed, so it reports `VowEnsuresViolated`), or is
+`VerifierAssertionUnattributed` when the failure is not attributed to a vow
+clause. The `message` is ``contract violation in `<function>`: <violation>`` (or
+``verification failed in `<function>` on an unattributed property: <violation>``),
+`span` is the counterexample's `source` (an empty file and zero offset/length
+when `source` is `null`), `secondary` lists the counterexample's `call_sites`,
+and `hints` name the failing function and, for caller blame, each violating
+argument. A `timeout`, `unknown`, `error` or `panicked` outcome has no
+counterexample and adds no such diagnostic. Both compilers emit the same
+`diagnostics[]`, `counterexample` and `counterexamples[]` for the same source;
+the only fields that are not specified byte for byte are `verify_message`
+(ESBMC's free text) and `values` entries named `$esbmc$...` (solver temporaries).
+
+A diagnostic's `span` is exactly `{file, offset, length}`: positions are byte
+offsets, and neither compiler adds line or column fields.
+
+For caller-blame failures where a verified function violates a callee's
+`requires` clause, the counterexample reports the callee clause in `violation`
+and `vow_id`, and includes the caller expression in `call_sites`. When the
+callee precondition binds a parameter, `violating_args` names the callee
+parameter, the counterexample value when available, and the caller argument span.
+If `violating_args[].value` is `""`, Vow could not statically recover the
+caller argument value; `arg_offset` and `arg_length` still identify the
+argument expression.
+
+When `blame` is `"none"`, `violation` describes the failed verifier-model check
+(such as division by zero, collection bounds or capacity, unwrap-on-None, or
+shift count) rather than exposing raw verifier output.
+
+### Fields Reference
+
+| Field              | Type                | When Present      | Description                               |
+|--------------------|---------------------|-------------------|-------------------------------------------|
+| `status`           | string              | Always            | One of the four status values             |
+| `executable`       | string \| null      | Always            | Path to binary, null on compile failure or library module (no main) |
+| `diagnostics`      | array               | Always            | Compiler diagnostics (see schema)         |
+| `message`          | string              | CompileFailed     | Compatibility error category/detail (for example "parse error", "type error", "module load error", backend/link detail, or "failed to emit frontend diagnostics: {io_error}"). Agents should branch on `diagnostics[].error_code`, not parse this free text. |
+| `function`         | string              | VerifyFailed      | Function where verification failed        |
+| `counterexample`   | string              | VerifyFailed      | Legacy description string: `"[Counterexample]"` when ESBMC produced a counterexample, otherwise the soft-failure text (`verification timed out`, `verification result unknown: <reason>`, `esbmc error: <message>`, ...) |
+| `counterexamples`  | array               | Always            | Structured counterexamples (see schema); contains at most one entry per run under the multi-function stopping policy above |
+| `verify_status`    | string              | On backend failure | `"timeout"`, `"unknown"`, `"error"`, `"tool_not_found"`, or `"panicked"` (verifier worker thread crashed -- no counterexample available) |
+| `verify_message`   | string              | On backend failure | ESBMC/backend error detail                |
+
+### Counterexample replay
+
+With `--replay-cex`, each object in `counterexamples[]` gains a `replay` field -- a **differential test** of the verifier's IR-to-C model against the executable's debug-mode runtime semantics. It is **not part of the soundness proof**: it neither strengthens nor weakens the static verdict, and the exit code is unchanged. It exists to catch *drift* between the two independent lowerings -- `vow-verify`'s C emitter (`requires` → `__ESBMC_assume`, `ensures`/`invariant` → `__ESBMC_assert`) and `vow-codegen`'s debug runtime checks.
+
+For each counterexample, Vow maps the ESBMC assignment back to concrete Vow inputs, synthesizes a `--mode debug` harness that calls the failing function with those inputs, runs it, and compares the observed `VowViolation`.
+
+| `replay` value | Meaning |
+|----------------|---------|
+| `"confirmed"`  | The harness fired `VowViolation` with the **same `vow_id` and the same blame** the counterexample predicted. High-confidence: the model agrees with runtime. |
+| `"diverged"`   | The harness exited cleanly, or fired a *different* `vow_id`/blame. Either the verifier C model is wrong (a model false-positive) or the counterexample values do not reach the violation in real execution. `replay_reason` explains which. |
+| `"aborted"`    | The harness emitted a structured runtime-abort diagnostic before reaching any `VowViolation` (for example, `IndexOutOfBounds`). The program failed, but through a different mechanism than the counterexample predicted; `replay_reason` names the abort and the unreached `vow_id`/blame. |
+| `"skipped"`    | Replay was not attempted (e.g. an input type outside v1 scope, a Unit/aggregate parameter, the function is not defined in the entry file, or harness compilation failed). `replay_reason` gives the cause. |
+
+`"aborted"` is distinct from `"diverged"`: it preserves positive runtime evidence that the
+program failed while keeping `"diverged"` for runs where the verifier and runtime disagree about
+whether the predicted failure is reachable. Runtime aborts use the reserved exit status `134` and
+the structured diagnostics documented under [Runtime Errors](errors.md#runtime-errors).
+
+**v1 input scope.** Reconstruction supports scalar parameters (`i64`, `u64`, `bool`) and bounded `Vec` of those scalars. `String`, `HashMap`, `BTreeMap`, struct, reference, and nested-aggregate parameters are reported as `"skipped"` with a reason. The self-hosted compiler's v1 reconstructs scalars only and reports `Vec` parameters as `"skipped"` (the Rust compiler additionally reconstructs bounded `Vec`s); both report identical outcomes for scalar and aggregate-skip cases. Replaying a counterexample for a function whose entry file already defines `main` is `"skipped"` by the self-hosted compiler.
+
+`replay`/`replay_reason` are present on a counterexample only when `--replay-cex` was passed.
+
+## Contracts Output JSON
+
+`vow contracts` emits a single JSON object to stdout. Schema: [`schemas/contracts-result.schema.json`](schemas/contracts-result.schema.json).
+
+### Example (without --verify)
+
+```json
+{
+  "contracts": [
+    {
+      "vow_id": 0,
+      "function": "divide",
+      "kind": "requires",
+      "description": "requires y != 0",
+      "blame": "Caller",
+      "source": { "file": "divide.vow", "offset": 42 },
+      "status": "not_verified",
+      "quality": "substantive"
+    }
+  ],
+  "summary": { "total": 1, "proven": 0, "failed": 0, "timeout": 0, "error": 0, "not_verified": 1, "skipped": 0, "vacuous": 0, "trivially_satisfiable": 0, "quality": { "weak": 0, "tautological": 0, "substantive": 1 } }
+}
+```
+
+### Example (with --verify)
+
+```json
+{
+  "contracts": [
+    {
+      "vow_id": 0,
+      "function": "divide",
+      "kind": "requires",
+      "description": "requires y != 0",
+      "blame": "Caller",
+      "source": { "file": "divide.vow", "offset": 42 },
+      "status": "proven",
+      "quality": "substantive"
+    }
+  ],
+  "summary": { "total": 1, "proven": 1, "failed": 0, "timeout": 0, "error": 0, "not_verified": 0, "skipped": 0, "vacuous": 0, "trivially_satisfiable": 0, "quality": { "weak": 0, "tautological": 0, "substantive": 1 } }
+}
+```
+
+### Contract Fields
+
+| Field         | Type    | Description                                              |
+|---------------|---------|----------------------------------------------------------|
+| `vow_id`      | integer | Unique contract identifier within the program            |
+| `function`    | string  | Function containing this contract                        |
+| `kind`        | string  | `"requires"`, `"ensures"`, or `"invariant"`              |
+| `description` | string  | Full contract text                                       |
+| `blame`       | string  | `"Caller"` (requires) or `"Callee"` (ensures/invariant)  |
+| `source`      | object  | `{ "file": string, "offset": integer }`                  |
+| `status`      | string  | `"proven"`, `"proven-ir"`, `"failed"`, `"unknown"`, `"timeout"`, `"error"`, `"not_verified"`, `"skipped"`, or `"vacuous"` |
+| `quality`     | string  | Static clause-shape classification (no ESBMC): `"weak"`, `"tautological"`, or `"substantive"` |
+| `trivially_satisfiable` | bool | `--verify` only: true when a trivial `return <default>` body still satisfies this `ensures` (verification-confirmed weakness). Always false for `requires`/`invariant` and without `--verify`. Informational -- never affects the exit code. See `docs/spec/contracts-methodology.md`. |
+
+`description` is the clause kind followed by the predicate rendered by the canonical
+printer, and the two compilers produce byte-identical text. The same text is carried
+into `VowViolation.description` and the counterexample `violation` field. Integer
+literals print in unsigned decimal at full 128-bit width (a `u64` literal above
+`i64::MAX` such as `18446744073709551614` is never shown as `-2`), a negated literal is
+`-` followed by its magnitude, a suffixed literal prints as the cast it denotes
+(`5u64` is `5 as u64`), a cast prints its real target type, and a nested binary
+operator is parenthesized exactly when its precedence requires it. Block, `if`/`else`,
+`match` and loop expressions print multi-line (so `description` may contain newlines):
+4-space indentation for statements and match arms, `let` statements with their pattern and
+type annotation, and a nested block restarts at column 0 exactly as the canonical printer
+renders it.
+
+`source.offset` anchors differently depending on where the clause comes from: for a
+clause inside a `vow { ... }` block (`requires`, `ensures`, `invariant`), it is the byte
+offset of the clause keyword, not the predicate expression, in both compilers. For a
+parameter's inline `where` refinement (also reported as `kind: "requires"`), both
+compilers anchor on the byte offset of the parameter name instead.
+
+### Status Values
+
+| Status          | Meaning                                              |
+|-----------------|------------------------------------------------------|
+| `not_verified`  | Verification not requested (no `--verify` flag)      |
+| `proven`        | ESBMC established this contract for the configured bounded verification model (bit-vector encoding, overflow modeled) |
+| `proven-ir`     | ESBMC established this contract for the configured bounded model under integer-arithmetic encoding after BV timed out; overflow is not modeled by IR, but the BV caller preconditions still guard against it |
+| `failed`        | ESBMC found a counterexample violating this contract |
+| `unknown`       | ESBMC could not conclude for this contract -- either `VERIFICATION UNKNOWN` was reported for the containing function (the incremental-BMC forward condition was unable to prove or falsify), or the function's verification failed overall and ESBMC's per-clause `--multi-property` run returned no individual verdict for this clause |
+| `timeout`       | ESBMC timed out on the containing function (BV and -- when applicable -- IR fallback both timed out) |
+| `error`         | ESBMC error or tool not found                        |
+| `skipped`       | The containing function's body uses opcodes the verifier cannot model (e.g. `Load`/`Store`, `LinearBorrow`, `RemF*`) or the function has effects. (Struct construction and field ops are modelled -- see the `Skipped` build-status row.) Contract is documentary; runtime checks still apply under `--mode debug`. Surfaces as a `VerificationSkipped` Warning in the build JSON's `diagnostics[]` and lifts the overall build/verify status to `Skipped` (fail-closed, exit 1) -- use `--no-verify` if you want a non-failing path that does not invoke ESBMC at all. |
+| `vacuous`       | The containing function's `requires` clauses are contradictory, so every `ensures` is satisfied vacuously -- ESBMC proved nothing of substance (antecedent failure). Detected by a second ESBMC run with `--error-label`: a `vow_reach` label planted after the `requires` assumes is unreachable. All of the function's clauses are reported `vacuous` (fail-closed, exit 1). See `docs/spec/contracts-methodology.md`. |
+
+The `proven` / `proven-ir` split and the rule that a resource-limited retry (e.g. the BV→IR fallback) may never report a weakened check as `proven` are the verifier's soundness discipline -- the safe-vs-unsafe retry rules are specified in `docs/verifier-discipline.md`.
+
+### Quality Values
+
+`quality` is a static classification of each clause's *shape*, computed without ESBMC and independent of `status`. It surfaces the "proven but trivial" problem: a `weak` contract can be `proven` while constraining almost nothing. See `docs/spec/contracts-methodology.md` for the full taxonomy.
+
+| Quality        | Meaning                                                                                      |
+|----------------|----------------------------------------------------------------------------------------------|
+| `weak`         | An `ensures` that only bounds `result` by an integer literal (e.g. `result >= 0`). Satisfied by almost any implementation. |
+| `tautological` | A constant clause that references no program value (e.g. `true`, `0 >= 0`). Constrains nothing. |
+| `substantive`  | Everything else -- equality, relational, inverse/round-trip, dispatch-totality, or function-call shapes. The classifier is conservative: anything not provably weak/tautological is reported `substantive`. |
+
+`as` casts are transparent to both verdicts. `result >= 0 as i64` is `weak` exactly as `result >= 0` is, `result as i64 >= 0` folds the same way, and `0 as i64 >= 0` is `tautological` -- a cast never makes a constant bound substantive. This matters because an agent can still wrap a literal bound in a cast (`0 as i64`) and the clause would otherwise read as `substantive`; without the fold a `weak` ratchet stops meaning anything. Only a primitive numeric target is folded, so `x as Foo` is left alone, and a cast never turns a program value into a literal (`result >= x as i64` stays `substantive`).
+
+An always-true or always-false comparison against `0` on an unsigned -- or zero-extended unsigned -- operand is not a quality verdict at all: it is the hard [`TautologicalComparison`](errors.md#tautologicalcomparison) type error, so such a clause never reaches `vow contracts`.
+
+## Trace Output (stderr, --debug-trace)
+
+When `--debug-trace=calls` or `--debug-trace=full` is used, the compiled binary emits JSON lines to stderr:
+
+### calls mode
+```json
+{"event":"enter","fn":"main"}
+{"event":"enter","fn":"divide"}
+{"event":"exit","fn":"divide"}
+{"event":"exit","fn":"main"}
+```
+
+### full mode (adds vow check results)
+```json
+{"event":"enter","fn":"divide"}
+{"event":"vow","fn":"divide","vow_id":0,"passed":true}
+{"event":"exit","fn":"divide"}
+```
+
+## Profile Output (stderr, profile mode)
+
+When `--mode profile` is used, the compiled binary prints a call-count report to stderr on normal exit (via `atexit`). The report is not printed if the program is killed by a signal or calls `abort()`.
+
+```
+--- vow profile report ---
+function                                        calls       %
+-------------------------------------------------------------
+infer                                         4812399   48.2%
+is_def_eq_core                                3201882   32.1%
+whnf                                           984201    9.9%
+main                                                1    0.0%
+-------------------------------------------------------------
+total calls: 9998483, unique functions: 12
+```
+
+The report lists the top 20 most-called functions sorted by call count. No vow checks are emitted in profile mode.
+
+## Runtime Error JSON (stderr, debug/sanitize mode)
+
+When a compiled program runs in debug mode (`--mode debug`) or sanitize mode (`--mode sanitize`) and violates a vow at runtime, it emits JSON to stderr before aborting.
+
+Two of the diagnostics below are **mode-independent** and are emitted in release
+builds as well: `UnwrapOnNone` and `IndexOutOfBounds`. Both report a partial
+operation failing on its own terms rather than a vow check, so they are never
+compiled out. Each is marked below.
+
+### VowViolation
+
+```json
+{"error":"VowViolation","vow_id":0,"blame":"Caller","description":"y != 0","file":"divide.vow","offset":42,"values":{"y":0}}
+```
+
+Schema: [`schemas/vow-violation.schema.json`](schemas/vow-violation.schema.json).
+
+`values` entries are bare JSON number tokens and are not bounded by `i64`:
+`u64`, `i128`, and `u128` bindings render at full width, so a consumer that
+acts on the exact value needs an arbitrary-precision number parser. See
+[`errors.md`](errors.md#vowviolation).
+
+### ArithmeticOverflow
+
+```json
+{"error":"ArithmeticOverflow"}
+```
+
+Emitted when a checked arithmetic operator (`+!`, `-!`, etc.) overflows, or
+when checked or unchecked division/remainder has no result because the divisor
+is zero or signed division evaluates `MIN / -1`.
+
+### UnwrapOnNone
+
+```json
+{"error":"UnwrapOnNone"}
+```
+
+Emitted when `.unwrap()` is called on `Option::None` or `Result::Err`. Emitted in
+**every build mode**, release included -- `.unwrap()` is a partial operation, not a
+vow check.
+
+### IndexOutOfBounds
+
+```json
+{"error":"IndexOutOfBounds"}
+```
+
+Emitted when a `Vec` index is out of bounds. Emitted in **every build mode**,
+release included.
+
+### UseAfterFree (sanitize mode only)
+
+```json
+{"error":"UseAfterFree","op":"push","vec":"0x55a1b2c3d4e0"}
+```
+
+Emitted when a Vec operation is attempted on a Vec that has already been freed.
+
+### DoubleFree (sanitize mode only)
+
+```json
+{"error":"DoubleFree","vec":"0x55a1b2c3d4e0"}
+```
+
+Emitted when a Vec is freed twice.
+
+### StaleIndex (sanitize mode only)
+
+```json
+{"error":"StaleIndex","index":5,"expected_gen":3,"actual_gen":7,"vec":"0x55a1b2c3d4e0"}
+```
+
+Emitted when `__vow_sanitize_check_generation` detects that a Vec slot's generation counter does not match the expected value, indicating the slot was overwritten since the index was recorded.
+
+## Agent Decision Tree
+
+```
+Parse JSON from stdout
+├── status == "Verified"       → Success. Binary at `executable`.
+├── status == "Unverified"     → Compiled but unverified. ESBMC missing or --no-verify.
+├── status == "CompileFailed"  → Read `diagnostics[]` for error details.
+│   ├── error_code is parse error  → Fix syntax (see grammar.md)
+│   ├── error_code is type error   → Fix types (see errors.md)
+│   ├── error_code == "CodegenUnsupported" → Avoid the named backend limitation.
+│   ├── error_code == "CodegenFailed" → Inspect backend context; report a compiler bug if supported source triggered it.
+│   └── error_code == "LinkFailed" → Check the host linker and Vow runtime archive.
+└── status == "VerifyFailed"   → Read `counterexamples[]`.
+    ├── Check `inputs` for the violating values
+    ├── Check `violation` for which contract failed
+    ├── Check `source` for the location
+    └── Fix the contract or the implementation, then rebuild
+```
+
+Always check stderr for human-readable diagnostics alongside the JSON on stdout.
+
